@@ -1,5 +1,5 @@
 
-const { GoogleGenAI } = require("@google/genai");
+const { GoogleGenAI, Type } = require("@google/genai");
 
 // This function acts as a serverless function handler (e.g., on Vercel).
 module.exports = async (req, res) => {
@@ -23,18 +23,7 @@ module.exports = async (req, res) => {
 
         const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
-        const systemInstruction = `You are a psychological analyst for elementary school students. Your task is to reframe a student's stated shortcomings into positive strengths. 
-You must strictly output a single JSON object and nothing else. Do not wrap it in markdown. The JSON must adhere to this structure:
-{
-  "strength_summary": "A summary of the student's overall strength.",
-  "results": [
-    {
-      "affirmation": "A positive affirmation related to a shortcoming.",
-      "explanation": "An explanation of how the shortcoming is a strength.",
-      "growth_tip": "A practical tip for growth."
-    }
-  ]
-}`;
+        const systemInstruction = `You are a psychological analyst for elementary school students. Your task is to reframe a student's stated shortcomings into positive strengths.`;
 
         const userPrompt = `Analyze the following student and their shortcomings.
 - Student Name: ${name}
@@ -42,32 +31,64 @@ You must strictly output a single JSON object and nothing else. Do not wrap it i
 
 Based on these, generate a strength summary, and for each shortcoming, provide a positive affirmation, a detailed explanation, and a practical growth tip.`;
         
-        const stream = await ai.models.generateContentStream({
+        const responseSchema = {
+            type: Type.OBJECT,
+            properties: {
+                strength_summary: {
+                    type: Type.STRING,
+                    description: "A summary of the student's overall strength."
+                },
+                results: {
+                    type: Type.ARRAY,
+                    items: {
+                        type: Type.OBJECT,
+                        properties: {
+                            affirmation: {
+                                type: Type.STRING,
+                                description: "A positive affirmation related to a shortcoming."
+                            },
+                            explanation: {
+                                type: Type.STRING,
+                                description: "An explanation of how the shortcoming is a strength."
+                            },
+                            growth_tip: {
+                                type: Type.STRING,
+                                description: "A practical tip for growth."
+                            }
+                        },
+                        required: ["affirmation", "explanation", "growth_tip"]
+                    }
+                }
+            },
+            required: ["strength_summary", "results"]
+        };
+
+        const result = await ai.models.generateContent({
             model: "gemini-2.5-flash",
-            systemInstruction: systemInstruction,
             contents: userPrompt,
             config: {
+                systemInstruction: systemInstruction,
+                responseMimeType: "application/json",
+                responseSchema: responseSchema,
                 thinkingConfig: { thinkingBudget: 0 },
             },
         });
 
-        // Set headers for streaming response
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.setHeader('Transfer-Encoding', 'chunked');
-        res.setHeader('X-Content-Type-Options', 'nosniff');
-
-        // Pipe the stream to the response
-        for await (const chunk of stream) {
-            res.write(chunk.text);
-        }
+        let jsonText = result.text.trim();
         
-        // End the response stream
-        res.end();
+        // Handle potential markdown code blocks before parsing
+        if (jsonText.startsWith("```json")) {
+            jsonText = jsonText.slice(7, -3).trim();
+        } else if (jsonText.startsWith("```")) {
+            jsonText = jsonText.slice(3, -3).trim();
+        }
+
+        const data = JSON.parse(jsonText);
+        
+        res.status(200).json(data);
 
     } catch (error) {
         console.error('Error in serverless function:', error);
-        // Note: We can't send a JSON error if the stream has already started.
-        // This catch block will mainly handle errors during setup before the stream begins.
         if (!res.headersSent) {
             res.status(500).json({ 
                 error: 'An internal server error occurred on the API route.',

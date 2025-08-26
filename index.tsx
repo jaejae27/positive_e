@@ -311,45 +311,14 @@ const ShortcomingsPage = ({
         body: JSON.stringify({ name, filledShortcomings }),
       });
 
+      // The server now sends a JSON response, so we parse it directly.
+      const data = await response.json();
+
       if (!response.ok) {
-        let errorText = `서버 오류: ${response.status} ${response.statusText}`;
-        try {
-          const errorData = await response.json();
-          errorText = errorData.details || errorData.error || errorText;
-        } catch (e) {
-          // Ignore if body is not JSON
-        }
+        // Use the error message from the JSON response if available
+        const errorText = data.details || data.error || `서버 오류: ${response.status} ${response.statusText}`;
         throw new Error(errorText);
       }
-      
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let resultText = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) {
-          break;
-        }
-        resultText += decoder.decode(value, { stream: true });
-      }
-      resultText += decoder.decode(); // Flush the final chunk
-
-      // Clean the streamed response to extract the JSON part.
-      // It might be wrapped in ```json ... ```
-      let jsonString = resultText.trim();
-      if (jsonString.startsWith("```json")) {
-        jsonString = jsonString.substring(7).trim();
-      }
-      if (jsonString.endsWith("```")) {
-        jsonString = jsonString.slice(0, -3).trim();
-      }
-
-      if (!jsonString) {
-          throw new Error("서버로부터 유효한 JSON 응답을 받지 못했습니다.");
-      }
-
-      const data = JSON.parse(jsonString);
       
       if (!data.results || data.results.length === 0) {
         throw new Error("결과가 비어있습니다. 다시 시도해주세요.");
