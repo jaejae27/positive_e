@@ -332,7 +332,10 @@ const ShortcomingsPage = ({
 
     } catch (e) {
       console.error("Error generating affirmations:", e);
-      const errorMessage = e instanceof Error ? e.message : String(e);
+      let errorMessage = e instanceof Error ? e.message : String(e);
+      if (e instanceof SyntaxError) {
+          errorMessage = `서버로부터 받은 응답을 처리할 수 없습니다. 형식이 올바르지 않을 수 있습니다. (${e.message})`;
+      }
       setError(`에너지 생성 중 오류가 발생했습니다: ${errorMessage}`);
     } finally {
       setLoading(false);

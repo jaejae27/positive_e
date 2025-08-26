@@ -1,8 +1,8 @@
 
-const { GoogleGenAI, Type } = require("@google/genai");
+import { GoogleGenAI, Type } from "@google/genai";
 
 // This function acts as a serverless function handler (e.g., on Vercel).
-module.exports = async (req, res) => {
+export default async function handler(req, res) {
     // Only allow POST requests
     if (req.method !== 'POST') {
         res.setHeader('Allow', 'POST');
@@ -23,53 +23,19 @@ module.exports = async (req, res) => {
 
         const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
-        const systemInstruction = `You are a psychological analyst for elementary school students. Your task is to reframe a student's stated shortcomings into positive strengths.`;
+        const systemInstruction = `You are a psychological analyst for elementary school students. Your task is to reframe a student's stated shortcomings into positive strengths. You must respond with only a valid JSON object, without any markdown formatting like \`\`\`json.`;
 
-        const userPrompt = `Analyze the following student and their shortcomings.
-- Student Name: ${name}
-- Shortcomings: ${JSON.stringify(filledShortcomings)}
-
-Based on these, generate a strength summary, and for each shortcoming, provide a positive affirmation, a detailed explanation, and a practical growth tip.`;
+        const userPrompt = `Analyze the student named "${name}" with the following shortcomings: ${JSON.stringify(filledShortcomings)}.
+Generate a JSON object with two keys:
+1. "strength_summary": A string summarizing the student's overall strength in Korean.
+2. "results": An array of objects. Each object must correspond to one shortcoming and have three keys: "affirmation" (a positive affirmation in Korean), "explanation" (an explanation of how the shortcoming is a strength in Korean), and "growth_tip" (a practical tip for growth in Korean).`;
         
-        const responseSchema = {
-            type: Type.OBJECT,
-            properties: {
-                strength_summary: {
-                    type: Type.STRING,
-                    description: "A summary of the student's overall strength."
-                },
-                results: {
-                    type: Type.ARRAY,
-                    items: {
-                        type: Type.OBJECT,
-                        properties: {
-                            affirmation: {
-                                type: Type.STRING,
-                                description: "A positive affirmation related to a shortcoming."
-                            },
-                            explanation: {
-                                type: Type.STRING,
-                                description: "An explanation of how the shortcoming is a strength."
-                            },
-                            growth_tip: {
-                                type: Type.STRING,
-                                description: "A practical tip for growth."
-                            }
-                        },
-                        required: ["affirmation", "explanation", "growth_tip"]
-                    }
-                }
-            },
-            required: ["strength_summary", "results"]
-        };
-
         const result = await ai.models.generateContent({
             model: "gemini-2.5-flash",
             contents: userPrompt,
             config: {
                 systemInstruction: systemInstruction,
                 responseMimeType: "application/json",
-                responseSchema: responseSchema,
                 thinkingConfig: { thinkingBudget: 0 },
             },
         });
