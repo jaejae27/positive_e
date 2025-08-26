@@ -23,56 +23,56 @@ module.exports = async (req, res) => {
 
         const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
-        const systemInstruction = `You are a psychological analyst for elementary school students. Your task is to reframe a student's stated shortcomings into positive strengths. You must strictly output JSON that adheres to the provided schema. Do not output anything else.`;
+        const systemInstruction = `You are a psychological analyst for elementary school students. Your task is to reframe a student's stated shortcomings into positive strengths. 
+You must strictly output a single JSON object and nothing else. Do not wrap it in markdown. The JSON must adhere to this structure:
+{
+  "strength_summary": "A summary of the student's overall strength.",
+  "results": [
+    {
+      "affirmation": "A positive affirmation related to a shortcoming.",
+      "explanation": "An explanation of how the shortcoming is a strength.",
+      "growth_tip": "A practical tip for growth."
+    }
+  ]
+}`;
 
         const userPrompt = `Analyze the following student and their shortcomings.
 - Student Name: ${name}
 - Shortcomings: ${JSON.stringify(filledShortcomings)}
 
 Based on these, generate a strength summary, and for each shortcoming, provide a positive affirmation, a detailed explanation, and a practical growth tip.`;
-
-        const responseSchema = {
-            type: "OBJECT",
-            properties: {
-                strength_summary: { type: "STRING" },
-                results: {
-                    type: "ARRAY",
-                    items: {
-                        type: "OBJECT",
-                        properties: {
-                            affirmation: { type: "STRING" },
-                            explanation: { type: "STRING" },
-                            growth_tip: { type: "STRING" }
-                        },
-                        required: ["affirmation", "explanation", "growth_tip"]
-                    }
-                }
-            },
-            required: ["strength_summary", "results"]
-        };
         
-        const response = await ai.models.generateContent({
+        const stream = await ai.models.generateContentStream({
             model: "gemini-2.5-flash",
             systemInstruction: systemInstruction,
             contents: userPrompt,
             config: {
-                responseMimeType: "application/json",
-                responseSchema: responseSchema,
                 thinkingConfig: { thinkingBudget: 0 },
             },
         });
 
-        const responseText = response.text;
-        const data = JSON.parse(responseText);
+        // Set headers for streaming response
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Transfer-Encoding', 'chunked');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+
+        // Pipe the stream to the response
+        for await (const chunk of stream) {
+            res.write(chunk.text);
+        }
         
-        // Send the complete JSON response at once.
-        res.status(200).json(data);
+        // End the response stream
+        res.end();
 
     } catch (error) {
         console.error('Error in serverless function:', error);
-        res.status(500).json({ 
-            error: 'An internal server error occurred on the API route.',
-            details: error.message || String(error)
-        });
+        // Note: We can't send a JSON error if the stream has already started.
+        // This catch block will mainly handle errors during setup before the stream begins.
+        if (!res.headersSent) {
+            res.status(500).json({ 
+                error: 'An internal server error occurred on the API route.',
+                details: error.message || String(error)
+            });
+        }
     }
 };

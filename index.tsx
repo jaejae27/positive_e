@@ -312,22 +312,44 @@ const ShortcomingsPage = ({
       });
 
       if (!response.ok) {
-        // Try to parse the error response as JSON first
-        const errorData = await response.json().catch(() => null); // Non-JSON responses will result in null
-        if (errorData && errorData.error) {
-            let errorMessage = errorData.error;
-            if (errorData.details) {
-                errorMessage += `\n\n${errorData.details}`;
-            }
-            throw new Error(errorMessage);
-        } else {
-            // If not JSON or doesn't have the expected structure, use raw text
-            const responseText = await response.text();
-            throw new Error(responseText || `HTTP error! status: ${response.status}`);
+        let errorText = `서버 오류: ${response.status} ${response.statusText}`;
+        try {
+          const errorData = await response.json();
+          errorText = errorData.details || errorData.error || errorText;
+        } catch (e) {
+          // Ignore if body is not JSON
         }
+        throw new Error(errorText);
       }
       
-      const data = await response.json();
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let resultText = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        resultText += decoder.decode(value, { stream: true });
+      }
+      resultText += decoder.decode(); // Flush the final chunk
+
+      // Clean the streamed response to extract the JSON part.
+      // It might be wrapped in ```json ... ```
+      let jsonString = resultText.trim();
+      if (jsonString.startsWith("```json")) {
+        jsonString = jsonString.substring(7).trim();
+      }
+      if (jsonString.endsWith("```")) {
+        jsonString = jsonString.slice(0, -3).trim();
+      }
+
+      if (!jsonString) {
+          throw new Error("서버로부터 유효한 JSON 응답을 받지 못했습니다.");
+      }
+
+      const data = JSON.parse(jsonString);
       
       if (!data.results || data.results.length === 0) {
         throw new Error("결과가 비어있습니다. 다시 시도해주세요.");
@@ -341,7 +363,8 @@ const ShortcomingsPage = ({
 
     } catch (e) {
       console.error("Error generating affirmations:", e);
-      setError(`에너지 생성 중 오류가 발생했습니다: ${e.message}`);
+      const errorMessage = e instanceof Error ? e.message : String(e);
+      setError(`에너지 생성 중 오류가 발생했습니다: ${errorMessage}`);
     } finally {
       setLoading(false);
     }
@@ -469,10 +492,8 @@ const FriendMessagePage = ({ name, friendName, setFriendName, friendMessage, set
         </div>
         {error && <p className="error-message">{error}</p>}
         <div className="button-group">
-            <button className="btn btn-secondary" onClick={onBack}>이전</button>
-            <button className="btn" onClick={onNext} disabled={!friendName.trim() || !friendMessage.trim()}>
-                카드 완성하기
-            </button>
+          <button className="btn btn-secondary" onClick={onBack}>이전</button>
+          <button className="btn" onClick={onNext} disabled={!friendName.trim() || !friendMessage.trim()}>다음</button>
         </div>
     </div>
 );
@@ -488,73 +509,76 @@ const FinalCardPage = ({
   onRestart,
   onBack,
 }) => {
-    const cardRef = useRef(null);
+  const cardRef = useRef(null);
 
-    const downloadCard = () => {
-        if (cardRef.current) {
-            html2canvas(cardRef.current, { 
-                useCORS: true,
-                backgroundColor: null, // Ensure transparent background is handled
-            }).then(canvas => {
-                const link = document.createElement('a');
-                link.download = `${name}_긍정카드.png`;
-                link.href = canvas.toDataURL('image/png');
-                link.click();
-            });
-        }
-    };
-    
-    return (
-        <div className="page">
-            <h2 className="final-title">🎉 {name}님을 위한 긍정 에너지 카드 완성!</h2>
-            <p>완성된 카드를 저장하고 친구들에게 공유해보세요.</p>
-            
-            <div
-                ref={cardRef}
-                className="card-container"
-                style={{
-                    backgroundColor: template.bg,
-                    color: template.font
-                }}
-            >
-                <div className="card-header">
-                    <h3 className="card-title">✨ {name}의 긍정 에너지 카드 ✨</h3>
-                    <p className="card-user-info">{studentId} {name}</p>
+  const handleDownload = () => {
+    if (cardRef.current) {
+      html2canvas(cardRef.current, { 
+          useCORS: true, 
+          backgroundColor: template.bg,
+          scale: 2 // Increase scale for better image quality
+      }).then(canvas => {
+        const link = document.createElement('a');
+        link.download = `${studentId}_${name}_긍정카드.png`;
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+      });
+    }
+  };
+
+  return (
+    <div className="page">
+        <h2 className="final-title">🎉 {name}님만의 긍정 에너지 카드 완성!</h2>
+        <p>카드를 저장하고, 친구의 응원과 함께 매일 성장 미션을 실천해보세요.</p>
+
+        <div 
+            ref={cardRef} 
+            className="card-container" 
+            style={{ backgroundColor: template.bg, color: template.font }}
+        >
+            <div className="card-header">
+                <h3 className="card-title">✨ 긍정 에너지 카드 ✨</h3>
+                <p className="card-user-info">{studentId} {name}</p>
+            </div>
+
+            <div className="card-content">
+                 <div className="highlight-box" style={{backgroundColor: 'rgba(255,255,255,0.7)'}}>
+                    <h4 style={{color: template.font}}>🌟 {name}님의 핵심 강점</h4>
+                    <p className="strength-summary">{strengthSummary}</p>
                 </div>
 
-                <div className="card-content">
-                    <div className="highlight-box" style={{ backgroundColor: 'rgba(255,255,255,0.7)' }}>
-                        <h4>🌟 {name}님은 이런 사람이에요!</h4>
-                        <p className="strength-summary">{strengthSummary}</p>
-                    </div>
+                <div className="highlight-box" style={{backgroundColor: 'rgba(255,255,255,0.7)'}}>
+                    <h4 style={{color: template.font}}>💌 {friendName}님의 응원 메시지</h4>
+                    <p className="card-quote">"{friendMessage}"</p>
+                </div>
 
-                    <div className="highlight-box" style={{ backgroundColor: 'rgba(255,255,255,0.7)' }}>
-                        <h4>💌 {friendName}의 응원 메시지</h4>
-                        <p className="card-quote">"{friendMessage}"</p>
-                    </div>
-
-                    <div className="highlight-box" style={{ backgroundColor: 'rgba(255,255,255,0.7)' }}>
-                        <h4>🚀 {name}님을 위한 성장 미션!</h4>
-                        <ul className="mission-list">
-                            {growthTips.map((tip, index) => (
-                                <li key={index} className="mission-item">
-                                    <input type="checkbox" id={`mission-${index}`} />
-                                    <label htmlFor={`mission-${index}`}>{tip}</label>
-                                </li>
-                            ))}
-                        </ul>
+                <div className="highlight-box" style={{backgroundColor: 'rgba(255,255,255,0.7)'}}>
+                    <h4 style={{color: template.font}}>🚀 오늘의 성장 미션</h4>
+                    <div className="mission-list">
+                      {growthTips.map((tip, index) => (
+                        <div key={index} className="mission-item">
+                            <input type="checkbox" id={`mission-${index}`} />
+                            <label htmlFor={`mission-${index}`}>{tip}</label>
+                        </div>
+                      ))}
                     </div>
                 </div>
             </div>
-
-            <div className="button-group">
-                <button className="btn btn-secondary" onClick={downloadCard}>카드 저장하기</button>
-                <button className="btn" onClick={onRestart}>다시 만들기</button>
+             <div className="card-footer">
+                <p>긍정 에너지 발전소</p>
             </div>
-             <button className="btn btn-secondary" onClick={onBack} style={{marginTop: '10px'}}>이전</button>
         </div>
-    );
+
+        <div className="button-group">
+            <button className="btn" onClick={handleDownload}>카드 저장하기</button>
+        </div>
+        <div className="button-group">
+            <button className="btn btn-secondary" onClick={onBack}>이전</button>
+            <button className="btn" onClick={onRestart}>처음으로</button>
+        </div>
+    </div>
+  );
 };
 
-const root = createRoot(document.getElementById("root")!);
+const root = createRoot(document.getElementById("root"));
 root.render(<App />);
