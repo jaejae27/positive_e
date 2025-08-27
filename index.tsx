@@ -295,262 +295,80 @@ const ShortcomingsPage = ({
 
   const handleGenerate = async () => {
     setError("");
-    const filledShortcomings = shortcomings.filter(s => s.trim() !== "");
+    const filledShortcomings = shortcomings.map(s => s.trim()).filter(Boolean);
     if (filledShortcomings.length === 0) {
       setError("단점을 하나 이상 입력해주세요.");
       return;
     }
-
+  
     setLoading(true);
     try {
-      const response = await fetch('/api/generate', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ name, filledShortcomings }),
+      const response = await fetch("/api/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        // 서버 호환을 위해 두 키 모두 전송
+        body: JSON.stringify({ name, shortcomings: filledShortcomings, filledShortcomings }),
       });
-
-      // The server now sends a JSON response, so we parse it directly.
-      const data = await response.json();
-
+  
       if (!response.ok) {
-        // Use the error message from the JSON response if available
-        const errorText = data.details || data.error || `서버 오류: ${response.status} ${response.statusText}`;
-        throw new Error(errorText);
+        // 서버가 text/plain 에러를 주는 경우까지 친절히 표시
+        const text = await response.text().catch(() => "");
+        let msg = text || `HTTP ${response.status}`;
+        try {
+          const maybe = JSON.parse(text);
+          if (maybe?.error) msg = maybe.details ? `${maybe.error} (Details: ${maybe.details})` : maybe.error;
+        } catch { /* 무시 */ }
+        throw new Error(msg);
       }
-      
-      if (!data.results || data.results.length === 0) {
-        throw new Error("결과가 비어있습니다. 다시 시도해주세요.");
+  
+      // 1) content-type 체크해서 JSON이면 바로 파싱
+      const ct = response.headers.get("content-type") || "";
+      let data: any = null;
+  
+      if (ct.includes("application/json")) {
+        data = await response.json();
+      } else if (response.body?.getReader) {
+        // 2) 스트리밍(SSE/NDJSON/청크 JSON)도 지원
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let full = "";
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          full += decoder.decode(value, { stream: true });
+        }
+        // 가장 마지막 유효 JSON 찾기 시도
+        let parsed = null;
+        try {
+          parsed = JSON.parse(full);
+        } catch {
+          // NDJSON 형태일 수 있으니 마지막 유효 라인 파싱 시도
+          const lines = full.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+          for (let i = lines.length - 1; i >= 0; i--) {
+            try {
+              parsed = JSON.parse(lines[i]);
+              break;
+            } catch {/* 계속 시도 */}
+          }
+        }
+        if (!parsed) throw new Error("응답 파싱에 실패했습니다. (STREAM)");
+        data = parsed;
+      } else {
+        // 3) body가 없는 환경(일부 브라우저/프록시)
+        const text = await response.text();
+        try { data = JSON.parse(text); }
+        catch { throw new Error("응답 파싱에 실패했습니다. (NO_STREAM)"); }
       }
-      
-      setAffirmations(data.results.map(r => r.affirmation));
-      setExplanations(data.results.map(r => r.explanation));
-      setGrowthTips(data.results.map(r => r.growth_tip));
-      setStrengthSummary(data.strength_summary);
-      onNext();
-
-    } catch (e) {
-      console.error("Error generating affirmations:", e);
-      let errorMessage = e instanceof Error ? e.message : String(e);
-      if (e instanceof SyntaxError) {
-          errorMessage = `서버로부터 받은 응답을 처리할 수 없습니다. 형식이 올바르지 않을 수 있습니다. (${e.message})`;
-      }
-      setError(`에너지 생성 중 오류가 발생했습니다: ${errorMessage}`);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <div className="page">
-      <h2>💪 단점을 강점으로 바꾸기</h2>
-      <p>{name}님, 스스로 부족하다고 생각하는 점은 무엇인가요? (최대 3개)</p>
-      
-      <div className="tips">
-        <h3>💡 작성 TIP</h3>
-        <ul>
-          <li>솔직하게 작성할수록 더 정확한 분석이 가능해요.</li>
-          <li>'산만하다', '목소리가 작다' 처럼 구체적으로 적어주세요.</li>
-        </ul>
-      </div>
-
-      <div className="input-group">
-        {shortcomings.map((shortcoming, index) => (
-          <div key={index} className="shortcoming-item">
-            <input
-              type="text"
-              placeholder={`단점 ${index + 1}`}
-              value={shortcoming}
-              onChange={(e) => handleShortcomingChange(index, e.target.value)}
-            />
-            {shortcomings.length > 1 && (
-              <button className="btn-remove" onClick={() => removeShortcoming(index)}>
-                &times;
-              </button>
-            )}
-          </div>
-        ))}
-      </div>
-
-      {shortcomings.length < 3 && (
-        <button className="btn btn-secondary" onClick={addShortcoming}>
-          단점 추가하기
-        </button>
-      )}
-
-      {error && (
-        <div className="error-container">
-            <p className="error-message">{error}</p>
-            <button className="btn-copy-error" onClick={() => navigator.clipboard.writeText(error)}>
-                오류 복사
-            </button>
-        </div>
-      )}
-      
-      <div className="button-group">
-          <button className="btn btn-secondary" onClick={onBack}>이전</button>
-          <button className="btn" onClick={handleGenerate} disabled={loading || shortcomings.every(s => s.trim() === '')}>
-              {loading ? '에너지 생성중...' : '강점 분석하기'}
-          </button>
-      </div>
-    </div>
-  );
-};
-
-const ExplanationPage = ({
-    name,
-    explanations,
-    shortcomings,
-    currentExplanationIndex,
-    setCurrentExplanationIndex,
-    onNext,
-    onBack,
-}) => {
-  const handleNextExplanation = () => {
-    if (currentExplanationIndex < explanations.length - 1) {
-      setCurrentExplanationIndex(currentExplanationIndex + 1);
-    } else {
-      onNext();
-    }
-  };
-
-  return (
-    <div className="page">
-      <h2>🔬 {name}님의 강점 분석 결과</h2>
-      <p>입력한 단점이 어떻게 멋진 강점이 되는지 확인해보세요.</p>
-      
-      <div className="explanation-box">
-          <h4>'{shortcomings[currentExplanationIndex]}'의 재해석</h4>
-          <p className="explanation-text">
-            {explanations[currentExplanationIndex]}
-          </p>
-      </div>
-
-      <p>{currentExplanationIndex + 1} / {explanations.length}</p>
-
-      <div className="button-group">
-          <button className="btn btn-secondary" onClick={onBack}>이전</button>
-          <button className="btn" onClick={handleNextExplanation}>
-            {currentExplanationIndex < explanations.length - 1 ? '다음 분석 보기' : '분석 완료!'}
-          </button>
-      </div>
-    </div>
-  );
-};
-
-const FriendMessagePage = ({ name, friendName, setFriendName, friendMessage, setFriendMessage, onNext, error, onBack }) => (
-    <div className="page">
-        <h2>💌 친구의 응원 메시지</h2>
-        <p>{name}님을 응원하는 친구의 메시지를 담아 카드를 완성해보세요!</p>
-        <div className="input-group">
-            <label htmlFor="friendName">친구 이름</label>
-            <input
-                type="text"
-                id="friendName"
-                placeholder="예: 나긍정"
-                value={friendName}
-                onChange={(e) => setFriendName(e.target.value)}
-            />
-        </div>
-        <div className="input-group">
-            <label htmlFor="friendMessage">응원 메시지</label>
-            <textarea
-                id="friendMessage"
-                placeholder="예: 길동아, 너의 새로운 강점을 응원해!"
-                value={friendMessage}
-                onChange={(e) => setFriendMessage(e.target.value)}
-            />
-        </div>
-        {error && <p className="error-message">{error}</p>}
-        <div className="button-group">
-          <button className="btn btn-secondary" onClick={onBack}>이전</button>
-          <button className="btn" onClick={onNext} disabled={!friendName.trim() || !friendMessage.trim()}>다음</button>
-        </div>
-    </div>
-);
-
-const FinalCardPage = ({
-  studentId,
-  name,
-  template,
-  strengthSummary,
-  friendName,
-  friendMessage,
-  growthTips,
-  onRestart,
-  onBack,
-}) => {
-  const cardRef = useRef(null);
-
-  const handleDownload = () => {
-    if (cardRef.current) {
-      html2canvas(cardRef.current, { 
-          useCORS: true, 
-          backgroundColor: template.bg,
-          scale: 2 // Increase scale for better image quality
-      }).then(canvas => {
-        const link = document.createElement('a');
-        link.download = `${studentId}_${name}_긍정카드.png`;
-        link.href = canvas.toDataURL('image/png');
-        link.click();
-      });
-    }
-  };
-
-  return (
-    <div className="page">
-        <h2 className="final-title">🎉 {name}님만의 긍정 에너지 카드 완성!</h2>
-        <p>카드를 저장하고, 친구의 응원과 함께 매일 성장 미션을 실천해보세요.</p>
-
-        <div 
-            ref={cardRef} 
-            className="card-container" 
-            style={{ backgroundColor: template.bg, color: template.font }}
-        >
-            <div className="card-header">
-                <h3 className="card-title">✨ 긍정 에너지 카드 ✨</h3>
-                <p className="card-user-info">{studentId} {name}</p>
-            </div>
-
-            <div className="card-content">
-                 <div className="highlight-box" style={{backgroundColor: 'rgba(255,255,255,0.7)'}}>
-                    <h4 style={{color: template.font}}>🌟 {name}님의 핵심 강점</h4>
-                    <p className="strength-summary">{strengthSummary}</p>
-                </div>
-
-                <div className="highlight-box" style={{backgroundColor: 'rgba(255,255,255,0.7)'}}>
-                    <h4 style={{color: template.font}}>💌 {friendName}님의 응원 메시지</h4>
-                    <p className="card-quote">"{friendMessage}"</p>
-                </div>
-
-                <div className="highlight-box" style={{backgroundColor: 'rgba(255,255,255,0.7)'}}>
-                    <h4 style={{color: template.font}}>🚀 오늘의 성장 미션</h4>
-                    <div className="mission-list">
-                      {growthTips.map((tip, index) => (
-                        <div key={index} className="mission-item">
-                            <input type="checkbox" id={`mission-${index}`} />
-                            <label htmlFor={`mission-${index}`}>{tip}</label>
-                        </div>
-                      ))}
-                    </div>
-                </div>
-            </div>
-             <div className="card-footer">
-                <p>긍정 에너지 발전소</p>
-            </div>
-        </div>
-
-        <div className="button-group">
-            <button className="btn" onClick={handleDownload}>카드 저장하기</button>
-        </div>
-        <div className="button-group">
-            <button className="btn btn-secondary" onClick={onBack}>이전</button>
-            <button className="btn" onClick={onRestart}>처음으로</button>
-        </div>
-    </div>
-  );
-};
-
-const root = createRoot(document.getElementById("root"));
-root.render(<App />);
+  
+      // --- 다양한 응답 스키마 지원 ---
+      let affirmationsOut: string[] = [];
+      let explanationsOut: string[] = [];
+      let growthTipsOut: string[] = [];
+      let summaryOut: string = "";
+  
+      if (Array.isArray(data?.results)) {
+        affirmationsOut = data.results.map((r: any) => r.affirmation).filter(Boolean);
+        explanationsOut = data.results.map((r: any) => r.explanation).filter(Boolean);
+        growthTipsOut  = data.results.map((r: any) => r.growth_tip).filter(Boolean);
+        summaryOut     = data.strength_summary || "";
+      } else if (Array.isArray(data?.explanations) || Array.isArray(data?.affirm
